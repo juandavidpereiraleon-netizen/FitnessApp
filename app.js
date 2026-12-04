@@ -24,7 +24,8 @@ function load() {
   } catch (e) { /* datos dañados: empezar de cero */ }
   return structuredClone(DEFAULTS);
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} clearTimeout(syncT); syncT = setTimeout(sync, 2500); }
+let syncT;
 
 /* ---------- fechas ---------- */
 const pad = (n) => String(n).padStart(2, '0');
@@ -140,6 +141,37 @@ const PHRASES = [
   'Tú dijiste que ibas en serio. Demuéstralo.', 'El gym no se va a ir solo, jefe.', 'Cada vaso de agua cuenta. Cada serie también.'
 ];
 const phrase = () => PHRASES[(new Date().getDate() + new Date().getMonth()) % PHRASES.length];
+
+/* ---------- conexión con el widget (gist privado en GitHub) ---------- */
+function summary() {
+  const s = S.settings, d = day(), t = totals(), lv = level(t.xp), ws = workoutStats(dkey()), f = fastInfo();
+  return {
+    updated: Date.now(), fastStart: S.fast.start, fastHours: s.fast, openAt: s.openAt,
+    windowClose: f.fasting ? null : f.close.getTime(),
+    water: d.water, waterGoal: s.water, protein: d.meals.reduce((a, m) => a + m.p, 0), proteinGoal: s.protein,
+    streak: streak(), xp: t.xp, level: lv.n, levelName: lv.name,
+    workout: plan().focus, setsDone: ws.done, setsTotal: ws.total, daysLeft: daysLeft(), weight: currentW(), goalW: s.goalW
+  };
+}
+let syncing = false;
+async function sync(manual) {
+  const tok = S.settings.ghToken; if (!tok || syncing || !navigator.onLine) return;
+  syncing = true;
+  const files = { 'fitness.json': { content: JSON.stringify(summary()) } };
+  try {
+    const id = S.settings.gistId;
+    const r = await fetch(`https://api.github.com/gists${id ? '/' + id : ''}`, {
+      method: id ? 'PATCH' : 'POST',
+      headers: { Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(id ? { files } : { public: false, description: 'FitnessApp widget', files })
+    });
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    if (!id) { S.settings.gistId = j.id; localStorage.setItem(KEY, JSON.stringify(S)); render(); }
+    if (manual) toast('Widget conectado');
+  } catch (e) { if (manual) toast(String(e.message) === '401' ? 'El token no sirve. Revisa que tenga permiso "gist".' : 'No pude conectar. Revisa tu internet.'); }
+  syncing = false;
+}
 
 /* ---------- UI helpers ---------- */
 const $ = (s) => document.querySelector(s);
@@ -356,7 +388,14 @@ function vLogros() {
     <button class="btn ghost block" data-act="notis">${S.pushSub ? 'Notificaciones activadas' : 'Activar notificaciones'}</button>
     ${S.pushSub ? `<div class="col" style="gap:8px"><span class="small">Código de este celular (cópialo y pégaselo a Claude una sola vez):</span>
       <textarea id="subcode" readonly rows="3" style="width:100%;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--muted);font-size:11px;padding:10px">${esc(S.pushSub)}</textarea>
-      <button class="btn block" data-act="copySub">Copiar código</button></div>` : ''}</div>`;
+      <button class="btn block" data-act="copySub">Copiar código</button></div>` : ''}</div>
+  <div class="card"><h2 class="title" style="font-size:18px">Widget</h2>
+    ${s.gistId ? `<span class="small">Conectado. Copia este código y pégalo en el widget, en <b style="color:var(--text)">Parameter</b>:</span>
+      <span class="num" style="font-size:15px;word-break:break-all">${esc(s.gistId)}</span>
+      <button class="btn block" data-act="copyGist">Copiar código del widget</button>`
+    : `<span class="small">Pega aquí tu token de GitHub (permiso "gist") para que el widget muestre tu agua, racha y ayuno real.</span>
+      <input id="ghtoken" type="password" autocomplete="off" placeholder="ghp_…" style="height:48px;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 14px">
+      <button class="btn block" data-act="connectWidget">Conectar widget</button>`}</div>`;
 }
 
 const VIEWS = { hoy: vHoy, ayuno: vAyuno, entreno: vEntreno, comida: vComida, logros: vLogros };
@@ -437,6 +476,12 @@ const ACT = {
     } catch (e) { toast('No pude registrar el celular para avisos.'); }
     render(); notify('FitnessApp', 'Así te van a llegar los avisos.');
   },
+  connectWidget: () => {
+    const v = (document.getElementById('ghtoken')?.value || '').trim();
+    if (!v) { toast('Pega primero el token'); return; }
+    S.settings.ghToken = v; localStorage.setItem(KEY, JSON.stringify(S)); sync(true);
+  },
+  copyGist: async () => { try { await navigator.clipboard.writeText(S.settings.gistId); toast('Código copiado'); } catch (e) { toast(S.settings.gistId); } },
   copySub: async () => {
     try { await navigator.clipboard.writeText(S.pushSub); toast('Código copiado. Pégaselo a Claude.'); }
     catch (e) { const t = document.getElementById('subcode'); t.select(); toast('Mantén presionado y copia el texto.'); }
@@ -486,4 +531,5 @@ setInterval(tick, 1000);
 setInterval(() => { checkReminders(); if (!document.hidden && !document.activeElement?.matches('input')) render(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkReminders(); } });
 checkReminders();
+sync();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

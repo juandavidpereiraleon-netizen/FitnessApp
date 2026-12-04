@@ -1,5 +1,5 @@
 // Guarda la app para que abra rápido y sin internet.
-const CACHE = 'fitnessapp-v2';
+const CACHE = 'fitnessapp-v3';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

@@ -21,23 +21,44 @@ const now = new Date();
 const pad = (n) => String(n).padStart(2, '0');
 const hm = (d) => { let h = d.getHours(); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return `${h}:${pad(d.getMinutes())} ${ap}`; };
 const left = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+const L = (ml) => (ml / 1000).toFixed(1).replace('.', ',');
 
-// Calcula la ventana de hoy
-const open = new Date(now); open.setHours(CONFIG.openAt, 0, 0, 0);
-const close = new Date(open.getTime() + (24 - CONFIG.fastHours) * 3600e3);
-let fasting, pct, title, sub;
-if (now >= open && now < close) {
-  fasting = false; pct = (close - now) / (close - open);
-  title = 'Ventana abierta'; sub = `Cierra a las ${hm(close)}`;
-} else {
-  fasting = true;
-  const start = now >= close ? close : new Date(close.getTime() - 864e5);
-  const end = new Date(start.getTime() + CONFIG.fastHours * 3600e3);
-  pct = (now - start) / (end - start);
-  title = 'Ayunando'; sub = `Faltan ${left(end - now)}`;
+// Datos reales de FitnessApp (si pegaste el código en "Parameter" del widget)
+let D = null;
+const gist = (args.widgetParameter || '').trim();
+if (gist) {
+  try {
+    const req = new Request(`https://api.github.com/gists/${gist}`);
+    req.headers = { Accept: 'application/vnd.github+json' };
+    const j = await req.loadJSON();
+    D = JSON.parse(j.files['fitness.json'].content);
+    Keychain.set('fitness-last', JSON.stringify(D));
+  } catch (e) { if (Keychain.contains('fitness-last')) D = JSON.parse(Keychain.get('fitness-last')); }
 }
-const daysLeft = Math.max(0, Math.ceil((CONFIG.goalDate - now) / 864e5));
-const workout = (now <= CONFIG.gymUntil ? GYM : RUN)[now.getDay()];
+
+let fasting, pct, title, sub;
+if (D && D.fastStart) {
+  const end = D.fastStart + D.fastHours * 3600e3;
+  fasting = true; pct = (now - D.fastStart) / (end - D.fastStart);
+  title = 'Ayunando'; sub = end > now ? `Faltan ${left(end - now)}` : '¡Ayuno cumplido!';
+} else if (D) {
+  const close = D.windowClose ? new Date(D.windowClose) : null;
+  fasting = false; pct = 0;
+  title = 'Ventana abierta'; sub = close ? `Cierra a las ${hm(close)}` : 'Toca para empezar ayuno';
+  if (close) { const open = new Date(close.getTime() - (24 - D.fastHours) * 3600e3); pct = Math.max(0, (close - now) / (close - open)); }
+} else {
+  // Sin conexión: calcula con el horario del plan
+  const open = new Date(now); open.setHours(CONFIG.openAt, 0, 0, 0);
+  const close = new Date(open.getTime() + (24 - CONFIG.fastHours) * 3600e3);
+  if (now >= open && now < close) { fasting = false; pct = (close - now) / (close - open); title = 'Ventana abierta'; sub = `Cierra a las ${hm(close)}`; }
+  else {
+    fasting = true; const start = now >= close ? close : new Date(close.getTime() - 864e5);
+    const end = new Date(start.getTime() + CONFIG.fastHours * 3600e3);
+    pct = (now - start) / (end - start); title = 'Ayunando'; sub = `Faltan ${left(end - now)}`;
+  }
+}
+const daysLeft = D ? D.daysLeft : Math.max(0, Math.ceil((CONFIG.goalDate - now) / 864e5));
+const workout = D ? D.workout : (now <= CONFIG.gymUntil ? GYM : RUN)[now.getDay()];
 
 function ringImage(p, size) {
   const dc = new DrawContext(); dc.size = new Size(size, size); dc.opaque = false; dc.respectScreenScale = true;
@@ -72,7 +93,7 @@ if (family === 'small') {
   const img = w.addImage(ringImage(pct, 160)); img.imageSize = new Size(64, 64);
   w.addSpacer(6);
   const s = w.addText(sub); s.font = Font.semiboldSystemFont(13); s.textColor = C.text; s.minimumScaleFactor = 0.7; s.lineLimit = 1;
-  const d = w.addText(`${daysLeft} días para la meta`); d.font = Font.systemFont(11); d.textColor = C.muted;
+  const d = w.addText(D ? `Agua ${L(D.water)} L · racha ${D.streak}` : `${daysLeft} días para la meta`); d.font = Font.systemFont(11); d.textColor = C.muted;
 } else {
   const row = w.addStack(); row.centerAlignContent();
   const img = row.addImage(ringImage(pct, 220)); img.imageSize = new Size(92, 92);
@@ -81,10 +102,18 @@ if (family === 'small') {
   const t = col.addText(title.toUpperCase()); t.font = Font.semiboldSystemFont(11); t.textColor = C.lime;
   const s = col.addText(sub); s.font = Font.boldSystemFont(18); s.textColor = C.text; s.minimumScaleFactor = 0.7; s.lineLimit = 1;
   col.addSpacer(6);
-  const wo = col.addText(`Hoy: ${workout}`); wo.font = Font.mediumSystemFont(13); wo.textColor = C.text; wo.lineLimit = 1; wo.minimumScaleFactor = 0.8;
+  const wo = col.addText(D ? `Hoy: ${workout} · ${D.setsDone}/${D.setsTotal}` : `Hoy: ${workout}`); wo.font = Font.mediumSystemFont(13); wo.textColor = C.text; wo.lineLimit = 1; wo.minimumScaleFactor = 0.8;
   const d = col.addText(`${daysLeft} días para el 25 de enero`); d.font = Font.systemFont(12); d.textColor = C.muted;
   w.addSpacer(8);
+  if (D) {
+    const st = w.addStack(); st.spacing = 14;
+    const stat = (label, value) => { const s1 = st.addStack(); s1.layoutVertically();
+      const v = s1.addText(value); v.font = Font.boldSystemFont(15); v.textColor = C.text;
+      const l = s1.addText(label); l.font = Font.systemFont(10); l.textColor = C.muted; };
+    stat('Agua', `${L(D.water)}/${L(D.waterGoal)} L`); stat('Proteína', `${D.protein}/${D.proteinGoal} g`); stat('Racha', `${D.streak} días`); stat('Nivel', `${D.level}`);
+  } else {
   const ph = w.addText(PHRASES[(now.getDate() + now.getMonth()) % PHRASES.length]); ph.font = Font.semiboldSystemFont(12); ph.textColor = C.lime; ph.lineLimit = 1;
+  }
 }
 
 w.refreshAfterDate = new Date(Date.now() + 15 * 60e3);
