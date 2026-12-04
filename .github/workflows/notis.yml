@@ -1,0 +1,28 @@
+name: Notificaciones
+on:
+  schedule:
+    - cron: '55 14 * * *'
+    - cron: '55 15 * * *'
+    - cron: '55 17 * * *'
+    - cron: '55 19 * * *'
+    - cron: '55 21 * * *'
+    - cron: '40 23 * * 2,4'
+    - cron: '55 23 * * *'
+    - cron: '25 1 * * *'
+    - cron: '55 1 * * *'
+    - cron: '25 2 * * *'
+    - cron: '55 12 * * 0'
+  workflow_dispatch:
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save web-push@3
+      - run: node scripts/send.mjs
+        env:
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          SCHEDULE: ${{ github.event.schedule }}

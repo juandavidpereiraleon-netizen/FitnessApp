@@ -2,6 +2,8 @@
 /* FitnessApp — ayuno, agua, comida, entreno y logros. Todo se guarda en este celular (localStorage). */
 
 const KEY = 'fitnessapp-v1';
+const PUSH_KEY = 'BDI36QDr0qnm93Mj3aakLzPQS3h2GoI6ru6VpaAEdiftkSdNbnUzNnT2Y5q4Q21SXMjyQ_867tsLdZV_PxtHiGw';
+const b64 = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const raw = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
 const DEFAULTS = {
   settings: { name: 'Juanda', fast: 13, openAt: '10:00', water: 3000, protein: 140, kcal: 2450,
     startW: 79, goalW: 75, goalDate: '2027-01-25', gymUntil: '2027-01-03', notis: false },
@@ -351,7 +353,10 @@ function vLogros() {
       <label class="field">Fecha meta<input type="date" value="${s.goalDate}" data-set="goalDate"></label>
       <label class="field">Gym hasta<input type="date" value="${s.gymUntil}" data-set="gymUntil"></label>
     </div>
-    <button class="btn ghost block" data-act="notis">${s.notis ? 'Notificaciones activadas' : 'Activar notificaciones'}</button></div>`;
+    <button class="btn ghost block" data-act="notis">${S.pushSub ? 'Notificaciones activadas' : 'Activar notificaciones'}</button>
+    ${S.pushSub ? `<div class="col" style="gap:8px"><span class="small">Código de este celular (cópialo y pégaselo a Claude una sola vez):</span>
+      <textarea id="subcode" readonly rows="3" style="width:100%;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--muted);font-size:11px;padding:10px">${esc(S.pushSub)}</textarea>
+      <button class="btn block" data-act="copySub">Copiar código</button></div>` : ''}</div>`;
 }
 
 const VIEWS = { hoy: vHoy, ayuno: vAyuno, entreno: vEntreno, comida: vComida, logros: vLogros };
@@ -420,11 +425,21 @@ const ACT = {
   },
   delReward: (v) => { if (confirm('¿Quitar esta recompensa?')) { S.rewards.splice(+v, 1); save(); render(); } },
   notis: async () => {
-    if (!('Notification' in window)) { toast('Primero agrega la app a tu pantalla de inicio.'); return; }
+    if (!('Notification' in window) || !('serviceWorker' in navigator)) { toast('Abre la app desde el ícono de tu pantalla de inicio.'); return; }
     const r = await Notification.requestPermission();
-    S.settings.notis = r === 'granted'; save(); render();
-    toast(r === 'granted' ? 'Listo, te aviso.' : 'Sin permiso no puedo avisarte.');
-    if (r === 'granted') notify('FitnessApp', 'Así te van a llegar los avisos.');
+    S.settings.notis = r === 'granted'; save();
+    if (r !== 'granted') { render(); toast('Sin permiso no puedo avisarte.'); return; }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(PUSH_KEY) });
+      S.pushSub = JSON.stringify(sub); save();
+    } catch (e) { toast('No pude registrar el celular para avisos.'); }
+    render(); notify('FitnessApp', 'Así te van a llegar los avisos.');
+  },
+  copySub: async () => {
+    try { await navigator.clipboard.writeText(S.pushSub); toast('Código copiado. Pégaselo a Claude.'); }
+    catch (e) { const t = document.getElementById('subcode'); t.select(); toast('Mantén presionado y copia el texto.'); }
   }
 };
 
